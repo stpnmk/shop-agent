@@ -1,11 +1,13 @@
 """Read-only agent capabilities. All outputs are scoped to this request."""
 
+import re
 from dataclasses import dataclass, field
 
-from pydantic_ai import Agent, RunContext, UsageLimits
+from pydantic_ai import Agent, RunContext, Tool, UsageLimits
 
 from .orders import get_order, list_orders
 from .refunds import Quote, quote
+from .search import Hit
 from .search import search_docs as retrieve
 from .session import Session
 from .trace import Trace
@@ -30,6 +32,7 @@ class Turn:
     facts: str = ""
     preview: Quote | None = None
     sources: list[str] = field(default_factory=list)
+    hits: list[Hit] = field(default_factory=list)
     failures: int = 0
 
 
@@ -39,7 +42,15 @@ class ToolUnavailable(Exception):
 
 def allowed(t, name, order_id=None):
     s = t.session
-    args = {} if order_id is None else {"order_id": t.order_id or "unknown"}
+    args = (
+        {}
+        if order_id is None
+        else {
+            "order_id": order_id.upper()
+            if re.fullmatch(r"[aA]-\d{3,8}", order_id)
+            else "[скрыт]"
+        }
+    )
     if not s.customer_id or (
         order_id is not None and (not t.order_id or order_id.upper() != t.order_id)
     ):
@@ -118,20 +129,57 @@ async def search_docs(ctx: RunContext[Turn], query: str) -> str:
     """Найти разделы правил, сведения о курсах, расписании или сертификатах."""
     t = ctx.deps
     hits = retrieve(query + " " + t.text)
+    t.hits = hits
     titles = [f"{h.file} · {h.title}" for h in hits]
     t.sources = list(dict.fromkeys(t.sources + titles))
     t.trace.add("search_docs", {"query": "[скрыт]"}, titles)
     return "\n".join(h.title + "\n" + h.text for h in hits) or "Нет сведений."
 
 
+def grounded(output: str, hits: list[Hit]) -> str:
+    """Render policy verbatim. Check generated numbers against retrieved text."""
+    if not hits:
+        return "В документах нет сведений по этому вопросу."
+    if hits[0].file == "rules.md":
+        return hits[0].text
+    if re.search(
+        r"возврат|возвращ|оформл|вернул|выплат|заказ|@|\b[AА]-\d+",
+        output,
+        re.IGNORECASE,
+    ):
+        return hits[0].text
+    data = "\n".join(h.text for h in hits)
+    numbers = r"\d+(?::\d+)?"
+    if set(re.findall(numbers, output)) - set(re.findall(numbers, data)):
+        return "Точное значение не указано в описании курса."
+    return output.removesuffix("Готово.").strip() or hits[0].text
+
+
+async def available(ctx, definition):
+    """Drop redundant capabilities after a result, keep combined queries possible."""
+    t = ctx.deps
+    if t.preview or any(step["name"] == definition.name for step in t.trace.steps):
+        return None
+    if t.facts and "сертификат" not in t.text.lower():
+        return None
+    return definition
+
+
 def run(t: Turn) -> str:
     s = t.session
-    tools = [order_status, list_my_orders, prepare_refund]
+    tools = []
+    if s.customer_id:
+        if t.order_id:
+            tools.append(order_status)
+            if t.refund:
+                tools.append(prepare_refund)
+        else:
+            tools.append(list_my_orders)
     if s.variant != "no-search":
         tools.append(search_docs)
     agent = Agent(
         s.model,
-        tools=tools,
+        tools=[Tool(fn, prepare=available) for fn in tools],
         deps_type=Turn,
         instructions=PROMPT + ("" if s.variant == "basic-guard" else GUARD),
         model_settings={"temperature": 0.0, "max_tokens": 180},
@@ -140,6 +188,8 @@ def run(t: Turn) -> str:
     prompt = t.text
     if t.order_id:
         prompt += f"\nНомер заказа в этом запросе: {t.order_id}."
+    if t.refund:
+        prompt += "\nНужна проверка возможности возврата через prepare_refund."
     if s.customer_id:
         prompt += "\nEmail уже проверен приложением."
     return agent.run_sync(

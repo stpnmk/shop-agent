@@ -25,6 +25,7 @@ class Session:
     outage: bool = False
     customer_id: int | None = None
     waiting: str = ""
+    needs_number: bool = False
     last_order: str = ""
     pending: tuple[Card, Quote, int] | None = None
     history: list[tuple[str, str]] = field(default_factory=list)

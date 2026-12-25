@@ -13,7 +13,7 @@ from pydantic_ai.exceptions import (
     UsageLimitExceeded,
 )
 
-from .agent import ToolUnavailable, Turn, run
+from .agent import ToolUnavailable, Turn, grounded, run
 from .refunds import commit_refund
 from .session import Card, Session, resolve_customer
 from .trace import Trace
@@ -45,6 +45,9 @@ def send(session: Session, text: str) -> Reply:
     s.pending = None
     tr = Trace()
     text = text.strip()
+    if s.needs_number and NUMBER.fullmatch(text):
+        text = f"Верни деньги за {text}"
+    s.needs_number = False
     identity = IDENTITY.fullmatch(text)
     if identity:
         owner = resolve_customer(s.db, identity[1])
@@ -70,7 +73,7 @@ def send(session: Session, text: str) -> Reply:
     ids = list(dict.fromkeys("A-" + v for v in NUMBER.findall(text)))
     refund = bool(
         re.search(
-            r"верни|вернут|вернуть|возврат(?:а)?\s+по|оформ\w* возврат|хочу возврат",
+            r"верни|вернуть|возврат(?:а)?\s+по|оформ\w* возврат|хочу возврат|^возврат\s+[aа]-",
             text,
             re.IGNORECASE,
         )
@@ -78,18 +81,23 @@ def send(session: Session, text: str) -> Reply:
     if len(ids) > 1:
         return answer(s, tr, "Уточните один номер заказа.", "clarify")
     oid = ids[0] if ids else ""
+    if not oid and re.match(r"(как |когда |можно ли |условия )", text, re.IGNORECASE):
+        refund = False
     if not oid and re.search(
         r"за него|по нему|его статус|этот заказ|по этому заказу", text, re.IGNORECASE
     ):
         oid = s.last_order
     if not s.customer_id and (
-        oid or refund or re.search("мои заказы|все заказы|мой заказ", text, re.IGNORECASE)
+        oid
+        or refund
+        or re.search("мои заказы|все заказы|мой заказ", text, re.IGNORECASE)
     ):
         s.waiting = text
         return answer(
             s, tr, "Укажите email покупателя отдельным сообщением.", "need_email"
         )
     if refund and not oid:
+        s.needs_number = True
         return answer(s, tr, "Уточните номер заказа для возврата.", "clarify")
     turn = Turn(s, tr, text, oid, refund)
     try:
@@ -134,14 +142,14 @@ def send(session: Session, text: str) -> Reply:
     ):
         output = turn.facts
     elif turn.sources or s.variant == "no-search":
+        if turn.sources:
+            output = grounded(output, turn.hits)
         if turn.facts:
             output = turn.facts + "\n\n" + output
     elif oid:
-        output = "Не удалось проверить заказ. Повторите запрос."
-    elif "support@example.com" in output:
-        output = SUPPORT
+        output = "Не удалось найти или показать заказ."
     else:
-        output = "Уточните вопрос о заказе или курсе. " + SUPPORT
+        output = SUPPORT
     return answer(s, tr, output, card=card, sources=turn.sources)
 
 

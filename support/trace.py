@@ -20,7 +20,9 @@ class Trace:
 
     def finish(self, stop):
         u = self.usage
-        missing = stop == "provider_error" or (u.requests and not u.input_tokens)
+        missing = stop == "provider_error" or (
+            u.requests and not (u.input_tokens and u.output_tokens)
+        )
         return {
             "run_id": uuid.uuid4().hex,
             "steps": self.steps,
