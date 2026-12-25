@@ -6,49 +6,15 @@ from functools import cache
 from pathlib import Path
 
 _DATA = Path(__file__).resolve().parents[1] / "data"
-_STOP_WORDS = {
-    "без",
-    "был",
-    "будет",
-    "будут",
-    "где",
-    "для",
-    "его",
-    "как",
-    "какой",
-    "каком",
-    "когда",
-    "кто",
-    "мне",
-    "мой",
-    "можно",
-    "нужно",
-    "уже",
-    "что",
-    "это",
-    "про",
-    "курс",
-    "курса",
-    "курсе",
-    "курсы",
-    "курсов",
-}
-# Для небольшого каталога достаточно объединить формы ключевых слов по основам.
-_STEMS = (
-    "агент",
-    "возврат",
-    "видеокарт",
-    "инженери",
-    "каникул",
-    "карт",
-    "лекци",
-    "облак",
-    "понедельник",
-    "сертификат",
-    "скидк",
-    "цен",
-    "заказ",
-    "преподавател",
+_STOP_WORDS = set(
+    str.split(
+        "без был будет будут где для его как какой каком когда кто мне мой можно нужно "
+        "уже что это про курс курса курсе курсы курсов"
+    )
+)
+_STEMS = str.split(
+    "агент возврат видеокарт инженери каникул карт лекци облак понедельник "
+    "сертификат скидк цен заказ преподавател"
 )
 _SYNONYMS = {
     "gpu": "видеокарт",
@@ -56,6 +22,8 @@ _SYNONYMS = {
     "расписани": "лекци",
     "возвращ": "возврат",
     "стоимост": "цен",
+    "стоит": "цен",
+    "ведет": "преподавател",
     "облачн": "облак",
 }
 
@@ -100,11 +68,46 @@ def _index() -> list[tuple[Hit, set[str], set[str]]]:
     return index
 
 
-def search_docs(query: str, k: int = 3) -> list[Hit]:
+def course_titles() -> list[str]:
+    """Выбрать из каталога разделы с ценой в порядке их появления."""
+    return [
+        hit.title
+        for hit, _, _ in _index()
+        if hit.file == "courses.md" and "- Цена:" in hit.text
+    ]
+
+
+def best_excerpt(query: str, hit: Hit) -> str:
+    """Выбрать строку по словам вопроса, оставшимся после выбора раздела."""
+    terms = _terms(query) - _terms(hit.title)
+    lines = hit.text.splitlines()
+    best = max(lines, key=lambda line: len(_terms(line) & terms), default="")
+    return best.removeprefix("- ") if _terms(best) & terms else hit.text
+
+
+def search_docs(query: str, k: int = 3, *, question: str = "") -> list[Hit]:
     """Вернуть до k разделов по числу совпадений, отдавая приоритет заголовкам."""
     terms = _terms(query)
     if not terms or k <= 0:
         return []
+    # Одна только «цена» совпадёт со всеми курсами. Название ищем в словах покупателя.
+    original = _terms(question or query)
+    if original & {"цен", "преподавател", "нагрузка"} and "возврат" not in original:
+        names = original - {"нуля", "команды", "данных", "анализа", "разработчика"}
+        scores = {
+            hit: len(original & title)
+            for hit, title, _ in _index()
+            if hit.title in course_titles() and names & title
+        }
+        if not scores:
+            return []
+        best = max(scores.values())
+        courses = [hit for hit, score in scores.items() if score == best]
+        if len(courses) > 1:
+            options = " или ".join(hit.title for hit in courses)
+            return [Hit("courses.md", "Курсы магазина", f"Уточните курс. {options}?")]
+        return courses
+
     matches = []
     for hit, title, body in _index():
         score = 3 * len(terms & title) + len(terms & body)

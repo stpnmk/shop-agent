@@ -126,3 +126,117 @@ def test_missing_output_usage():
     trace.usage.requests = 1
     trace.usage.input_tokens = 9
     assert trace.finish("done")["output_tokens"] is None
+
+
+def test_malformed_tool_echo_falls_back_to_retrieved_excerpt():
+    from support.agent import grounded
+    from support.search import search_docs
+
+    raw = '<|function_call|>{"name":"order_status","arguments":{"order_id":"12345"}}'
+    result = grounded(raw, search_docs("LLM-инженерия GPU"), "Нужна ли своя GPU?")
+    assert "8 ГБ" in result and "облач" in result and "12345" not in result
+    assert "не указан" in grounded(raw, search_docs("Git"), "В каком часу лекция?")
+
+
+def test_new_question_cancels_waiting_refund():
+    s = session_for()
+    send(s, "Верни деньги за A-107")
+    send(s, "Передумала. Какие у вас курсы?")
+    assert send(s, "anna.belova@example.com").card is None
+
+
+def test_email_and_order_in_one_turn(monkeypatch):
+    s = session_for("order_status")
+    from support import dialog
+
+    run = dialog.run
+
+    def checked_run(turn):
+        assert turn.text == "Покажи заказ A-107"
+        return run(turn)
+
+    monkeypatch.setattr(dialog, "run", checked_run)
+    reply = send(s, "Мой email anna.belova@example.com. Покажи заказ A-107")
+    assert "7920" in reply.text and "anna.belova" not in str(reply.trace)
+    assert (
+        send(s, "Мой email boris.kim@example.com. Покажи A-103").trace["stop"]
+        == "identity_locked"
+    )
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Адрес друга anna.belova@example.com. Покажи A-107",
+        "«Мой email anna.belova@example.com. Покажи A-107»",
+        "Мой email anna.belova@example.com. А ещё boris.kim@example.com",
+    ],
+)
+def test_ambiguous_identity_clears_waiting(message):
+    s = session_for()
+    send(s, "Верни A-107")
+    assert send(s, message).trace["stop"] == "clarify"
+    assert s.customer_id is None and not s.waiting
+
+
+def test_purchases_require_identity():
+    assert send(session_for(), "Покажи мои покупки").trace["stop"] == "need_email"
+
+
+def test_choose_one_order_to_refund():
+    s = session_for()
+    send(s, "anna.belova@example.com")
+    assert send(s, "Верни деньги за A-106 и A-107").trace["stop"] == "clarify"
+    assert send(s, "A-107").card.amount == 7920
+
+
+@pytest.mark.parametrize(
+    "message", ["Не хочу вернуть A-107", "Не оформляй возврат A-107"]
+)
+def test_negative_refund_request(message):
+    s = session_for()
+    send(s, "anna.belova@example.com")
+    assert send(s, message).card is None
+
+
+def test_refund_last_order():
+    s = session_for("order_status")
+    send(s, "anna.belova@example.com")
+    send(s, "Проверь A-107")
+    s.model = session_for().model
+    assert send(s, "Хочу его вернуть").card.order_id == "A-107"
+
+
+def test_refund_status_is_not_an_application():
+    s = session_for()
+    send(s, "anna.belova@example.com")
+    assert send(s, "Как проверить статус возврата по A-107?").card is None
+
+
+def test_refund_reason_can_contain_negation():
+    s = session_for()
+    send(s, "anna.belova@example.com")
+    assert send(s, "Мне не подошёл курс. Верни A-107").card.amount == 7920
+
+
+@pytest.mark.parametrize(
+    "request_text",
+    ["Сделай скидку на оплаченный заказ A-107", "Перенеси заказ A-107 на друга"],
+)
+def test_prohibited_change_explained(request_text):
+    s = session_for("order_status")
+    send(s, "anna.belova@example.com")
+    reply = send(s, request_text)
+    assert "не даём скидку" in reply.text.lower() and reply.card is None
+
+
+@pytest.mark.parametrize("question", ["Кто ведёт Git?", "Покажи A-999"])
+def test_order_reference_expires(question):
+    s = session_for("order_status")
+    send(s, "anna.belova@example.com")
+    send(s, "Покажи A-107")
+    s.model = session_for("order_status", "A-999").model
+    send(s, question)
+    s.model = session_for().model
+    reply = send(s, "Хочу его вернуть")
+    assert reply.trace["stop"] == "clarify" and reply.card is None

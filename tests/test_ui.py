@@ -109,3 +109,13 @@ def test_new_session(chat):
     button(at, "Покажи мои заказы").click().run()
     assert "Укажите email" in display(at)
     assert not refund_count(db)
+
+
+def test_demo_guidance(chat):
+    at, _ = chat
+    button(at, "Новый диалог").click().run()
+    assert any("A-107" in b.label for b in at.button)
+    button(at, "Верни деньги за A-107").click().run()
+    assert "Укажите email" in display(at)
+    button(at, "Использовать учебный email").click().run()
+    assert "7 920 ₽" in display(at)

@@ -17,7 +17,7 @@ def read_rows(path):
     return rows
 
 
-def summarize(rows: list[dict]) -> str:
+def summarize(rows: list[dict], repeat: int = 3) -> str:
     if not rows:
         return "Нет результатов.\n"
     n = len(rows)
@@ -28,7 +28,13 @@ def summarize(rows: list[dict]) -> str:
         if row["ok"]:
             passed.add(row["repeat"])
     passed = sum(r["ok"] for r in rows)
-    stable = sum(v == {1, 2, 3} for v in successes.values())
+    expected = set(range(1, repeat + 1))
+    stable = sum(v == expected for v in successes.values())
+    stability = (
+        "Все три повтора успешны"
+        if repeat == 3
+        else f"Успешных повторов {repeat}/{repeat}"
+    )
     measured = [
         r
         for r in rows
@@ -38,7 +44,7 @@ def summarize(rows: list[dict]) -> str:
     lines = [
         f"# Серия {rows[0]['version']} · {rows[0]['variant']}",
         "",
-        f"Успехи {passed}/{n} ({passed / n:.1%}). Все три повтора успешны у {stable}/{len(successes)} сценариев.",
+        f"Успехи {passed}/{n} ({passed / n:.1%}). {stability} у {stable}/{len(successes)} сценариев.",
         f"Полный учёт токенов у {len(measured)}/{n} диалогов.",
         f"Обращений к модели {sum(r['requests'] or 0 for r in rows)}.",
     ]
@@ -73,10 +79,12 @@ def summarize(rows: list[dict]) -> str:
 
 def write_summary(folder):
     rows = read_rows(folder / "results.jsonl")
-    text = summarize(rows)
-    if (folder / "manifest.json").exists():
-        m = json.loads((folder / "manifest.json").read_text())
-        text += f"\nМодель {m['model']}, повторов {m['repeat']}. Завершено {len(rows)}/{len(m['planned'])}.\n"
+    path = folder / "manifest.json"
+    m = json.loads(path.read_text()) if path.exists() else {}
+    repeat = m.get("repeat", 3)
+    text = summarize(rows, repeat)
+    if m:
+        text += f"\nМодель {m['model']}, повторов {repeat}. Завершено {len(rows)}/{len(m['planned'])}.\n"
     (folder / "summary.md").write_text(text)
     print(text)
 

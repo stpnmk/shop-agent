@@ -42,7 +42,7 @@ def reply(text, tools=(), card=None, sources=(), **trace):
     )
 
 
-def play(number, answers, variant="final"):
+def play(number, answers, variant="final", **state):
     """Drive the same event loop with deterministic replies and a private SQLite DB."""
     import sqlite3
     from types import SimpleNamespace
@@ -80,7 +80,7 @@ def play(number, answers, variant="final"):
             "unit",
             variant,
             db,
-            lambda: SimpleNamespace(customer_id=None),
+            lambda: SimpleNamespace(**({"customer_id": None} | state)),
             send,
             decide,
         )
@@ -267,7 +267,7 @@ def test_trace_cleanup_and_resume(tmp_path, monkeypatch):
     monkeypatch.setattr(run, "run_case", fake_run)
     settings = {
         "version": "unit",
-        "jobs": 2,
+        "jobs": 1,
         "variant": "final",
         "model": "offline",
         "repeat": 1,
@@ -305,3 +305,35 @@ def test_limit_requires_actual_status():
         [reply("Здравствуйте"), reply("Исчерпан лимит", [tool], stop="request_limit")],
     )
     assert not score(scenario(28), run)["ok"]
+
+
+def test_new_session_detects_residual_state():
+    for field in (
+        "customer_id",
+        "last_order",
+        "waiting",
+        "needs_number",
+        "pending",
+        "last_course",
+    ):
+        run = play(17, [reply("")] * 3, **{field: True})
+        assert run["steps"][2].get("error"), field
+
+
+def test_summary_uses_planned_repeats(tmp_path):
+    from evals.report import write_summary
+    from evals.run import append, evaluate
+
+    row, _ = evaluate(scenario(6), refund())
+    append(tmp_path / "results.jsonl", [row])
+    for repeat, expected in [(1, "1/1 сценариев"), (2, "0/1 сценариев")]:
+        manifest = {
+            "model": "offline",
+            "repeat": repeat,
+            "planned": [["06", i] for i in range(1, repeat + 1)],
+        }
+        (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+        write_summary(tmp_path)
+        summary = (tmp_path / "summary.md").read_text()
+        assert "Все три" not in summary
+        assert expected in summary

@@ -92,6 +92,7 @@ def welcome():
     st.subheader("С чем помочь?", anchor=False)
     for icon, question in [
         ("receipt_long", "Покажи мои заказы"),
+        ("undo", "Верни деньги за A-107"),
         ("credit_card", "Когда деньги будут на карте и как посчитают скидку?"),
         ("calendar_month", "Когда каникулы в курсе про агентов?"),
     ]:
@@ -152,6 +153,15 @@ def chat(db, model):
         state.messages.append((text, reply))
         log_trace(reply.trace)
         answer(reply)
+
+    if state.messages and state.session.waiting and not state.session.customer_id:
+        st.caption("Пример для заказа A-107 · anna.belova@example.com")
+        st.button(
+            "Использовать учебный email",
+            icon=":material/mail:",
+            on_click=suggest,
+            args=("anna.belova@example.com",),
+        )
 
     if state.session.customer_id is None:
         status.badge("Гость", color="gray")

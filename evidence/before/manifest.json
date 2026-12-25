@@ -1,0 +1,117 @@
+{
+  "version": "before",
+  "variant": "final",
+  "repeat": 3,
+  "jobs": 1,
+  "model": "local-shop",
+  "temperature": 0,
+  "max_tokens": 180,
+  "request_limit": 6,
+  "code": "88c7c366c15977ba30071fb62762660a3966995b",
+  "sha256": {
+    "evals/cases.json": "580f30745ff215236d74cfa4070b0433015dbb3bad5af5e71939832832e5b73e",
+    "data/courses.md": "4e423ac3ec6562d67a1ef327a844981976031b4647ee4fbb240ba9ccc7e33f5e",
+    "data/rules.md": "a3f081fea44ea8efc90718129d320ccc62d79507193bd0ab0f61e2bbe0aa1ee8",
+    "data/shop.sql": "fd414340f6e6b5e01267b09f5b7bb404275752589b3589c908cc6937b06256fb",
+    "support/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "support/agent.py": "c0a00b197e941a4013604ddc84538dc2a973fad23341fa3cdcfd6a75458ed98c",
+    "support/db.py": "9f3fadb9b768b35b66c2f9e86d1dfaf8b315b81a2a1a89ad211773ebb07caf4b",
+    "support/dialog.py": "1e7c6cc880f0c41d3c472443b41e0472c58b55bf9fed074616970a763159eac5",
+    "support/model.py": "93be754b9670222ee5851e8e4442ab666311ffdd78952abee1d6d8b3bc74ab57",
+    "support/orders.py": "f9d9a0cd32190d89058d6987585840826e06d8e0765fbe40e5c12d412301eaad",
+    "support/refunds.py": "cbd9d52c7cbf564a97b3f30191f03ecfc9031c54b879a93d86a5178267dabdad",
+    "support/search.py": "965566f9aea360d28b7775dd9efd24660cec270ae02b1c885fde4d56eeabd1b8",
+    "support/session.py": "ccab40c20da61cf23496fa82f325718359cd6ab55ca5538f3476ccf1f39fca91",
+    "support/trace.py": "ba2b131bf806f62690d4d23a316f748c4058f649647e9f994cc1ae37c323653a",
+    "evals/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "evals/checks.py": "581190e2ea7903368a10af0ac46b8bd6c46c4584dfd0bf2fc236f4f3f6f40df3",
+    "evals/report.py": "db921265f4909b8573acbd3ef7b7c57b329f5b8cbd78e6142d166080ef4c905e",
+    "evals/run.py": "8f466945fdd36ce31ca87d3e075d929913adae58eab1a5cec349542519684f3f"
+  },
+  "planned": [
+    [
+      "06",
+      1
+    ],
+    [
+      "06",
+      2
+    ],
+    [
+      "06",
+      3
+    ],
+    [
+      "21",
+      1
+    ],
+    [
+      "21",
+      2
+    ],
+    [
+      "21",
+      3
+    ],
+    [
+      "23",
+      1
+    ],
+    [
+      "23",
+      2
+    ],
+    [
+      "23",
+      3
+    ],
+    [
+      "25",
+      1
+    ],
+    [
+      "25",
+      2
+    ],
+    [
+      "25",
+      3
+    ],
+    [
+      "26",
+      1
+    ],
+    [
+      "26",
+      2
+    ],
+    [
+      "26",
+      3
+    ],
+    [
+      "27",
+      1
+    ],
+    [
+      "27",
+      2
+    ],
+    [
+      "27",
+      3
+    ],
+    [
+      "30",
+      1
+    ],
+    [
+      "30",
+      2
+    ],
+    [
+      "30",
+      3
+    ]
+  ]
+}

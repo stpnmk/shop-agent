@@ -1,7 +1,8 @@
-"""Per-conversation state. Only the server can mint an approval token."""
+"""Состояние диалога и одноразовое подтверждение возврата."""
 
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import NamedTuple
 
 from pydantic_ai.models import Model
 
@@ -16,6 +17,12 @@ class Card:
     token: str
 
 
+class Pending(NamedTuple):
+    card: Card
+    quote: Quote
+    owner: int
+
+
 @dataclass
 class Session:
     db: sqlite3.Connection
@@ -27,8 +34,8 @@ class Session:
     waiting: str = ""
     needs_number: bool = False
     last_order: str = ""
-    pending: tuple[Card, Quote, int] | None = None
-    history: list[tuple[str, str]] = field(default_factory=list)
+    last_course: str = ""
+    pending: Pending | None = None
 
 
 def resolve_customer(db: sqlite3.Connection, email: str) -> int | None:

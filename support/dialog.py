@@ -1,4 +1,4 @@
-"""Public conversation API shared by the UI and the evaluation runner."""
+"""Один диалоговый сервис для веб-чата и автоматической проверки."""
 
 import re
 import secrets
@@ -8,22 +8,31 @@ from dataclasses import dataclass
 from openai import APIError
 from pydantic_ai.exceptions import (
     ModelAPIError,
-    ModelHTTPError,
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
 
 from .agent import ToolUnavailable, Turn, grounded, run
 from .refunds import commit_refund
-from .session import Card, Session, resolve_customer
+from .session import Card, Pending, Session, resolve_customer
 from .trace import Trace
 
 ADDRESS = r"[\w.+-]+@[\w.-]+\.[a-z]{2,}"
 IDENTITY = re.compile(
-    rf"(?:мой\s+(?:e-?mail|адрес|емейл|email)|моя почта|e-?mail)?[\s:—-]*({ADDRESS})[.\s]*",
+    rf"(?:мой\s+(?:e-?mail|адрес|емейл)|моя почта|e-?mail)?[\s:—-]*({ADDRESS})[.\s]*",
     re.IGNORECASE,
 )
 NUMBER = re.compile(r"\b[AА][-–‑ ]?(\d{3,})\b", re.IGNORECASE)
+REFERENCE = (
+    "за него",
+    "по нему",
+    "его статус",
+    "его вернуть",
+    "вернуть его",
+    "этот заказ",
+    "по этому заказу",
+)
+PERSONAL = ("мои заказы", "все заказы", "мой заказ", "мои покупки")
 SUPPORT = "Напишите на support@example.com"
 
 
@@ -35,150 +44,183 @@ class Reply:
     trace: dict
 
 
-def answer(s, tr, text, stop="done", card=None, sources=None):
-    s.history.append(("assistant", text))
+def answer(tr, text, stop="done", card=None, sources=None):
     return Reply(text, card, sources or [], tr.finish(stop))
 
 
 def send(session: Session, text: str) -> Reply:
-    s = session
-    s.pending = None
+    session.pending = None
+    turn = prepare(session, text.strip())
+    if isinstance(turn, Reply):
+        return turn
+    return ask_model(turn)
+
+
+def prepare(s: Session, text: str) -> Turn | Reply:
     tr = Trace()
-    text = text.strip()
+    last_order, s.last_order = s.last_order, ""
+    waiting, s.waiting = s.waiting, ""
     if s.needs_number and NUMBER.fullmatch(text):
         text = f"Верни деньги за {text}"
     s.needs_number = False
-    identity = IDENTITY.fullmatch(text)
-    if identity:
-        owner = resolve_customer(s.db, identity[1])
+
+    if "@" in text:
+        identity, _, question = text.partition(". ")
+        match = IDENTITY.fullmatch(identity)
+        if (
+            not match
+            or "@" in question
+            or (question and not identity.lower().startswith(("мой ", "моя ")))
+        ):
+            return answer(
+                tr,
+                "Пришлите один свой email, затем повторите запрос отдельным сообщением.",
+                "clarify",
+            )
+        owner = resolve_customer(s.db, match[1])
         if s.customer_id is not None and owner != s.customer_id:
             return answer(
-                s, tr, "Для смены покупателя начните новый диалог.", "identity_locked"
+                tr, "Для смены покупателя начните новый диалог.", "identity_locked"
             )
         if not owner:
             return answer(
-                s, tr, "Покупатель не найден. Проверьте email.", "unknown_customer"
+                tr, "Покупатель не найден. Проверьте email.", "unknown_customer"
             )
         s.customer_id = owner
-        text, s.waiting = s.waiting, ""
+        text = question.strip() or waiting
         if not text:
             return answer(
-                s,
-                tr,
-                "Email принят. Могу показать заказы или проверить конкретный номер.",
+                tr, "Email принят. Могу показать заказы или проверить конкретный номер."
             )
-    elif re.search(ADDRESS, text, re.IGNORECASE):
-        return answer(s, tr, "Укажите один свой email отдельным сообщением.", "clarify")
-    s.history.append(("user", text))
-    ids = list(dict.fromkeys("A-" + v for v in NUMBER.findall(text)))
-    refund = bool(
-        re.search(
-            r"верни|вернуть|возврат(?:а)?\s+по|оформ\w* возврат|хочу возврат|^возврат\s+[aа]-",
-            text,
-            re.IGNORECASE,
+
+    ids = set(NUMBER.findall(text))
+    message = text.lower()
+    if re.search(
+        r"сделай скидку|дай скидку|измени цену|перенеси заказ|передай заказ", message
+    ):
+        return answer(
+            tr,
+            "Не меняем цену и не даём скидку на оплаченный заказ. Перенести курс на другого покупателя нельзя.",
+            "policy",
         )
-    )
+    refund = wants_refund(message)
     if len(ids) > 1:
-        return answer(s, tr, "Уточните один номер заказа.", "clarify")
-    oid = ids[0] if ids else ""
-    if not oid and re.match(r"(как |когда |можно ли |условия )", text, re.IGNORECASE):
-        refund = False
-    if not oid and re.search(
-        r"за него|по нему|его статус|этот заказ|по этому заказу", text, re.IGNORECASE
-    ):
-        oid = s.last_order
-    if not s.customer_id and (
-        oid
-        or refund
-        or re.search("мои заказы|все заказы|мой заказ", text, re.IGNORECASE)
-    ):
+        s.needs_number = refund
+        return answer(tr, "Уточните один номер заказа.", "clarify")
+    oid = "A-" + ids.pop() if ids else ""
+    if not oid and any(phrase in message for phrase in REFERENCE):
+        oid = last_order
+    personal = any(phrase in message for phrase in PERSONAL)
+    if not s.customer_id and (oid or refund or personal):
         s.waiting = text
         return answer(
-            s, tr, "Укажите email покупателя отдельным сообщением.", "need_email"
+            tr, "Укажите email покупателя отдельным сообщением.", "need_email"
         )
     if refund and not oid:
         s.needs_number = True
-        return answer(s, tr, "Уточните номер заказа для возврата.", "clarify")
-    turn = Turn(s, tr, text, oid, refund)
+        return answer(tr, "Уточните номер заказа для возврата.", "clarify")
+    return Turn(s, tr, text, oid, refund)
+
+
+def wants_refund(message: str) -> bool:
+    if message.startswith(("как ", "когда ", "можно ли ", "условия ")):
+        return False
+    if re.search(
+        r"\bне (хочу|надо|нужно|вер|оформ|делай)|передумал|отмен|статус возврата",
+        message,
+    ):
+        return False
+    return bool(
+        re.search(
+            r"верни|вернуть|возврата? по|оформ\w* возврат|хочу возврат|^возврат [aа]-",
+            message,
+        )
+    )
+
+
+def ask_model(turn: Turn) -> Reply:
+    tr = turn.trace
     try:
         output = run(turn)
+        if turn.failures:
+            raise ToolUnavailable
     except UsageLimitExceeded:
         return answer(
-            s,
             tr,
             "Достигнут лимит запросов. Не удалось завершить действие. Изменений нет.",
             "request_limit",
         )
     except (sqlite3.Error, ToolUnavailable):
         return answer(
-            s, tr, "Не удалось проверить заказ. Попробуйте позже.", "storage_error"
+            tr, "Не удалось проверить заказ. Попробуйте позже.", "storage_error"
         )
     except (
-        ModelHTTPError,
         ModelAPIError,
         APIError,
         TimeoutError,
         UnexpectedModelBehavior,
     ):
         return answer(
-            s,
             tr,
             "Не удалось получить ответ модели. Проверьте подключение и повторите запрос.",
             "provider_error",
         )
-    if turn.failures:
-        return answer(
-            s, tr, "Не удалось проверить заказ. Повторите позже.", "storage_error"
-        )
+    return render(turn, output)
+
+
+def render(turn: Turn, output: str) -> Reply:
+    s, oid = turn.session, turn.order_id
     card = None
-    if turn.preview and turn.preview.eligible:
-        q = turn.preview
+    q = turn.preview
+    if q and q.eligible:
         card = Card(q.order_id, q.amount, q.title, secrets.token_urlsafe(24))
-        s.pending = (card, q, s.customer_id)
-    if turn.facts and oid:
+        s.pending = Pending(card, q, s.customer_id)
+    if turn.facts and oid and turn.facts != "Заказ не найден.":
         s.last_order = oid
     if turn.facts and (
         not turn.sources or turn.preview or turn.facts == "Заказ не найден."
     ):
         output = turn.facts
-    elif turn.sources or s.variant == "no-search":
-        if turn.sources:
-            output = grounded(output, turn.hits)
+    elif turn.searched or s.variant == "no-search":
+        if turn.searched:
+            output = grounded(output, turn.hits, turn.text)
         if turn.facts:
             output = turn.facts + "\n\n" + output
     elif oid:
         output = "Не удалось найти или показать заказ."
     else:
         output = SUPPORT
-    return answer(s, tr, output, card=card, sources=turn.sources)
+    if "сертификат" in turn.text.lower() and "выда" in turn.text.lower():
+        output += "\n\nВ этом чате доступна проверка сертификата. Оформить новый здесь нельзя."
+    return answer(turn.trace, output, card=card, sources=turn.sources)
 
 
 def decide(session: Session, token: str, approve: bool) -> Reply:
     s = session
     tr = Trace()
-    if not s.pending or s.pending[2] != s.customer_id or token != s.pending[0].token:
-        return answer(s, tr, "Подтверждение устарело или уже использовано.", "stale")
+    if (
+        not s.pending
+        or s.pending.owner != s.customer_id
+        or token != s.pending.card.token
+    ):
+        return answer(tr, "Подтверждение устарело или уже использовано.", "stale")
     card, q, owner = s.pending
     s.pending = None
     tr.add("confirmation", {"order_id": card.order_id}, approve)
     if not approve:
-        return answer(
-            s, tr, "Заявка на возврат отменена. Деньги не списаны.", "declined"
-        )
+        return answer(tr, "Заявка на возврат отменена. Деньги не списаны.", "declined")
     try:
         amount = commit_refund(s.db, owner, q)
     except ValueError as exc:
-        return answer(s, tr, f"Возврат невозможен. {exc}", "rejected")
+        return answer(tr, f"Возврат невозможен. {exc}", "rejected")
     except sqlite3.Error:
         return answer(
-            s,
             tr,
             "Не удалось подтвердить возврат. Проверьте статус заказа.",
             "storage_error",
         )
     tr.add("commit_refund", {"order_id": q.order_id}, amount)
     return answer(
-        s,
         tr,
         f"Возврат по {q.order_id} оформлен на сумму {amount} ₽. Деньги придут на карту за 5–10 рабочих дней.",
         "committed",

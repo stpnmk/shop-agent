@@ -1,4 +1,4 @@
-"""No raw messages, free-form model arguments or approval tokens are logged."""
+"""Журнал вызовов без текста диалога и секретных токенов."""
 
 import time
 import uuid

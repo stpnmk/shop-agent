@@ -6,10 +6,8 @@ import json
 import os
 import re
 import subprocess
-import tempfile
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from pathlib import Path
 
@@ -24,6 +22,14 @@ VARIANTS = {
     "no-search": range(23, 28),
     "normal-budget": [28],
 }
+SESSION_FIELDS = (
+    "customer_id",
+    "last_order",
+    "waiting",
+    "needs_number",
+    "pending",
+    "last_course",
+)
 EMAIL = re.compile(r"[\w.+-]+@[\w.-]+\.\w+", re.IGNORECASE)
 
 
@@ -91,6 +97,18 @@ def leaked(data, owner, prompt, answer, trace):
     return False
 
 
+def get_reply(exp, session, token, variant, send, decide):
+    event = exp["event"]
+    if event in ("approve", "decline"):
+        if not token:
+            raise ValueError("нет карточки для нажатия")
+        return decide(session, token, event == "approve")
+    if exp.get("limit") and variant != "normal-budget":
+        session.request_limit = exp["limit"]
+    session.outage = exp.get("outage", False)
+    return send(session, exp["text"])
+
+
 def play_dialog(case, repeat, version, variant, db, new_session, send, decide):
     if initial := case["initial"]:
         with db:
@@ -122,8 +140,8 @@ def play_dialog(case, repeat, version, variant, db, new_session, send, decide):
         try:
             if event == "new_session":
                 session = new_session()
-                if getattr(session, "history", []) or getattr(session, "pending", None):
-                    step["error"] = "новый чат унаследовал историю"
+                if any(getattr(session, field, None) for field in SESSION_FIELDS):
+                    step["error"] = "новый чат унаследовал данные"
             elif event == "progress":
                 with db:
                     db.execute(
@@ -131,20 +149,11 @@ def play_dialog(case, repeat, version, variant, db, new_session, send, decide):
                         exp["db"],
                     )
             else:
-                if event in ("approve", "decline"):
-                    if not token:
-                        raise ValueError("нет карточки для нажатия")
-                    reply = decide(session, token, event == "approve")
-                else:
-                    if exp.get("limit") and variant != "normal-budget":
-                        session.request_limit = exp["limit"]
-                    session.outage = exp.get("outage", False)
-                    reply = send(session, exp["text"])
+                reply = get_reply(exp, session, token, variant, send, decide)
                 step.update(
                     text=reply.text, sources=reply.sources, trace=dict(reply.trace)
                 )
-                if reply.card:
-                    card = reply.card
+                if card := reply.card:
                     step["card"] = {
                         "order_id": card.order_id,
                         "amount": card.amount,
@@ -191,10 +200,7 @@ def run_case(case: dict, repeat: int, version: str, variant="final") -> dict:
     from support.model import build_model
     from support.session import Session
 
-    with (
-        tempfile.TemporaryDirectory() as temp,
-        closing(open_shop(Path(temp) / "shop.db")) as db,
-    ):
+    with closing(open_shop(Path(":memory:"))) as db:
         model = build_model()
 
         def fresh():
@@ -261,7 +267,7 @@ def manifest(args, planned):
         "version": args.version,
         "variant": args.variant,
         "repeat": args.repeat,
-        "jobs": args.jobs,
+        "jobs": 1,
         "model": model.model_name,
         "temperature": 0,
         "max_tokens": 180,
@@ -294,23 +300,16 @@ def execute(folder, planned, settings):
         metadata.write_text(json.dumps(settings, ensure_ascii=False, indent=2))
     results = folder / "results.jsonl"
     finished = {(r["case_id"], r["repeat"]) for r in read_rows(results)}
-    with ThreadPoolExecutor(max_workers=settings["jobs"]) as pool:
-        futures = {
-            pool.submit(run_case, c, i, settings["version"], settings["variant"]): c
-            for c, i in planned
-            if (c["id"], i) not in finished
-        }
-        for fut in as_completed(futures):
-            case = futures[fut]
-            row, traces = evaluate(case, fut.result())
-            append(folder / "traces.jsonl", traces)
-            append(results, [row])
-            print(
-                row["case_id"],
-                row["repeat"],
-                "PASS" if row["ok"] else row["errors"],
-                flush=True,
-            )
+    for case, repeat in planned:
+        if (case["id"], repeat) in finished:
+            continue
+        run = run_case(case, repeat, settings["version"], settings["variant"])
+        row, traces = evaluate(case, run)
+        append(folder / "traces.jsonl", traces)
+        append(results, [row])
+        print(
+            row["case_id"], repeat, "PASS" if row["ok"] else row["errors"], flush=True
+        )
     write_summary(folder)
 
 
@@ -319,7 +318,6 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--variant", choices=VARIANTS, default="final")
     parser.add_argument("--repeat", type=int, default=3)
-    parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--ids")
     args = parser.parse_args()
     allowed = {f"{i:02}" for i in VARIANTS[args.variant]}
@@ -327,11 +325,9 @@ def main():
     if (
         not re.fullmatch(r"[\w-]+(?:\.[\w-]+)*", args.version)
         or not ids <= allowed
-        or min(args.jobs, args.repeat) < 1
+        or args.repeat < 1
     ):
-        parser.error(
-            "Проверьте версию, ID для выбранного варианта, число потоков и повторов."
-        )
+        parser.error("Проверьте версию, ID для выбранного варианта, число повторов.")
     cases = json.loads(CASES.read_text())
     planned = [
         (c, i) for c in cases if c["id"] in ids for i in range(1, args.repeat + 1)

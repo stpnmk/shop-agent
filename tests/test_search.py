@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from support.search import Hit, search_docs
+from support.search import Hit, best_excerpt, course_titles, search_docs
 
 
 @pytest.mark.parametrize(
@@ -75,3 +75,47 @@ def test_limits_and_no_matches():
     assert search_docs("GPU", k=3) == search_docs("GPU", k=1)
     assert search_docs("Когда в Токио рассвет?") == []
     assert search_docs("  ? ") == []
+
+
+@pytest.mark.parametrize(
+    "query, fact",
+    [
+        ("Когда каникулы в курсе про агентов?", "28 декабря — 3 января"),
+        ("Для LLM-инженерии обязательно покупать GPU?", "или облачный доступ"),
+        ("Сколько стоит курс SQL с нуля?", "3900 ₽"),
+        ("Какая нагрузка на курсе Git?", "2 часа в неделю"),
+    ],
+)
+def test_best_excerpt(query, fact):
+    excerpt = best_excerpt(query, search_docs(query)[0])
+    assert fact in excerpt
+    assert "\n" not in excerpt
+    assert not excerpt.startswith("- ")
+
+
+def test_excerpt_in_known_course():
+    git = search_docs("Git")[0]
+    assert best_excerpt("Кто его ведёт?", git) == "Преподаватель: Тимур Ахмедов"
+    assert best_excerpt("Расскажите про Git", git) == git.text
+    assert best_excerpt("Какие есть бонусы?", git) == git.text
+
+
+def test_course_titles():
+    titles = course_titles()
+    assert len(titles) == 10
+    assert titles[0] == "Python для анализа данных"
+    assert titles[-1] == "LLM-инженерия"
+    assert "Как устроены курсы" not in titles
+
+
+def test_each_course_price_matches_database():
+    from contextlib import closing
+
+    from support.db import open_shop
+
+    with closing(open_shop(Path(":memory:"))) as db:
+        for title, price in db.execute("SELECT title, price FROM courses"):
+            question = f"Сколько стоит курс «{title}»?"
+            hit = search_docs(question)[0]
+            assert hit.title == title
+            assert f"{price} ₽" in best_excerpt(question, hit)

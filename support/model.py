@@ -1,4 +1,4 @@
-"""OpenAI-compatible endpoint. Local llama.cpp does not require credentials."""
+"""Подключение к локальному или удалённому серверу модели."""
 
 import os
 from pathlib import Path
