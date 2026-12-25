@@ -1,0 +1,14 @@
+.venv/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+*.db*
+*.sqlite*
+*.gguf
+.pytest_cache/
+runs/
+.DS_Store
+.streamlit/secrets.toml
+.ruff_cache/

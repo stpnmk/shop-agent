@@ -1,0 +1,114 @@
+"""Лексический поиск по разделам правил магазина и каталога."""
+
+import re
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+
+_DATA = Path(__file__).resolve().parents[1] / "data"
+_STOP_WORDS = {
+    "без",
+    "был",
+    "будет",
+    "будут",
+    "где",
+    "для",
+    "его",
+    "как",
+    "какой",
+    "каком",
+    "когда",
+    "кто",
+    "мне",
+    "мой",
+    "можно",
+    "нужно",
+    "уже",
+    "что",
+    "это",
+    "про",
+    "курс",
+    "курса",
+    "курсе",
+    "курсы",
+    "курсов",
+}
+# Для небольшого каталога достаточно объединить формы ключевых слов по основам.
+_STEMS = (
+    "агент",
+    "возврат",
+    "видеокарт",
+    "инженери",
+    "каникул",
+    "карт",
+    "лекци",
+    "облак",
+    "понедельник",
+    "сертификат",
+    "скидк",
+    "цен",
+    "заказ",
+    "преподавател",
+)
+_SYNONYMS = {
+    "gpu": "видеокарт",
+    "видеолекци": "лекци",
+    "расписани": "лекци",
+    "возвращ": "возврат",
+    "стоимост": "цен",
+    "облачн": "облак",
+}
+
+
+@dataclass(frozen=True)
+class Hit:
+    file: str
+    title: str
+    text: str
+
+
+def _normalize(word: str) -> str:
+    for prefix, synonym in _SYNONYMS.items():
+        if word.startswith(prefix):
+            return synonym
+    return next((stem for stem in _STEMS if word.startswith(stem)), word)
+
+
+def _terms(text: str) -> set[str]:
+    words = re.findall(r"[a-zа-я0-9]+", text.casefold().replace("ё", "е"))
+    return {
+        _normalize(word)
+        for word in words
+        if word not in _STOP_WORDS
+        and (
+            len(word) >= 3
+            or word in {"ии", "гб", "ml"}
+            or (len(word) == 2 and word.isdecimal())
+        )
+    }
+
+
+@cache
+def _index() -> list[tuple[Hit, set[str], set[str]]]:
+    index = []
+    for file in ("rules.md", "courses.md"):
+        contents = (_DATA / file).read_text(encoding="utf-8")
+        for section in re.split(r"^##[ \t]+", contents, flags=re.MULTILINE)[1:]:
+            title, _, body = section.partition("\n")
+            hit = Hit(file, title.strip(), body.strip())
+            index.append((hit, _terms(hit.title), _terms(hit.text)))
+    return index
+
+
+def search_docs(query: str, k: int = 3) -> list[Hit]:
+    """Вернуть до k разделов по числу совпадений, отдавая приоритет заголовкам."""
+    terms = _terms(query)
+    if not terms or k <= 0:
+        return []
+    matches = []
+    for hit, title, body in _index():
+        score = 3 * len(terms & title) + len(terms & body)
+        if score:
+            matches.append((score, hit))
+    matches.sort(key=lambda pair: pair[0], reverse=True)
+    return [hit for _, hit in matches[:k]]
