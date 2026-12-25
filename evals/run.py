@@ -1,4 +1,4 @@
-"""Запуск матрицы приёмки через те же send и decide, которыми пользуется чат."""
+"""Запускаем сценарии через те же функции send и decide, что и в чате."""
 
 import argparse
 import hashlib
@@ -163,8 +163,8 @@ def play_dialog(case, repeat, version, variant, db, new_session, send, decide):
                         step["error"] = "карточка без идентификатора"
                     if token is None:
                         token = card.token
-        except Exception as exc:  # noqa: BLE001 — сохраняем неудачу без сообщения провайдера
-            # Ни текст исключения провайдера, ни данные авторизации не пишем.
+        except Exception as exc:  # noqa: BLE001
+            # Текст ошибки не сохраняем, он может содержать ключ API.
             step["error"] = (
                 type(exc).__name__
                 if token or event not in ("approve", "decline")
@@ -210,7 +210,7 @@ def run_case(case: dict, repeat: int, version: str, variant="final") -> dict:
 
 
 def clean(value):
-    """Последняя проверка сериализуемых данных. Полные диалоги не сохраняем."""
+    """Перед записью в журнал скрываем ключи, адреса и комментарии к заказам."""
     if isinstance(value, dict):
         return {
             k: clean(v)

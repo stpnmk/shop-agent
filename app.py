@@ -166,7 +166,7 @@ def chat(db, model):
     if state.session.customer_id is None:
         status.badge("Гость", color="gray")
         hint.caption(
-            "Для проверки заказа укажите email покупки. О курсах можно спросить без него."
+            "Укажите email, который использовали при покупке. О курсах можно спросить без него."
         )
     else:
         status.badge("Покупатель найден", color="green", icon=":material/check:")

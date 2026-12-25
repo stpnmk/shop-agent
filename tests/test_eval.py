@@ -43,7 +43,7 @@ def reply(text, tools=(), card=None, sources=(), **trace):
 
 
 def play(number, answers, variant="final", **state):
-    """Drive the same event loop with deterministic replies and a private SQLite DB."""
+    """Запускаем сценарий с готовыми ответами и отдельной базой SQLite в памяти."""
     import sqlite3
     from types import SimpleNamespace
 

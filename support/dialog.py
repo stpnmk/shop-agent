@@ -1,4 +1,4 @@
-"""Один диалоговый сервис для веб-чата и автоматической проверки."""
+"""Обработка сообщений и нажатий кнопок в чате и тестовых сценариях."""
 
 import re
 import secrets
@@ -208,7 +208,7 @@ def decide(session: Session, token: str, approve: bool) -> Reply:
     s.pending = None
     tr.add("confirmation", {"order_id": card.order_id}, approve)
     if not approve:
-        return answer(tr, "Заявка на возврат отменена. Деньги не списаны.", "declined")
+        return answer(tr, "Заявка на возврат отменена.", "declined")
     try:
         amount = commit_refund(s.db, owner, q)
     except ValueError as exc:

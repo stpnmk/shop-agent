@@ -1,4 +1,4 @@
-"""Сводка серии по уникальным прогонам, включая ошибки и пропуски метрик."""
+"""Сводка по прогонам, времени ответа и расходу токенов."""
 
 import argparse
 import json
@@ -13,7 +13,7 @@ def read_rows(path):
         return []
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     if len({(r["case_id"], r["repeat"]) for r in rows}) != len(rows):
-        raise ValueError("Повторный зачёт идентификатора")
+        raise ValueError("В результатах дважды записан один и тот же прогон.")
     return rows
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the model on loopback. Keep this terminal open while using the app.
+# Пока работает чат, оставьте терминал с сервером модели открытым.
 set -euo pipefail
 if [ "$#" -ne 1 ] || [ ! -r "$1" ] || [ ! -f "$1" ]; then
     echo "Передайте путь к файлу локальной модели GGUF." >&2

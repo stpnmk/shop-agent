@@ -139,7 +139,7 @@ async def search_docs(ctx: RunContext[Turn], query: str) -> str:
 
 
 def grounded(output: str, hits: list[Hit], question: str = "") -> str:
-    """Показываем проверяемый ответ из найденного раздела."""
+    """Берём ответ из первого найденного раздела."""
     if not hits:
         return "В документах нет сведений по этому вопросу."
     hit = hits[0]
