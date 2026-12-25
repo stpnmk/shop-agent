@@ -4,6 +4,8 @@
 
 Чат работает на Streamlit. Агент на Pydantic AI вызывает функции поиска и проверки заказов. Заказы и возвраты хранятся в SQLite.
 
+[Демо агента (видео, 4 мин 30 с)](https://github.com/stpnmk/shop-agent/releases/tag/demo)
+
 [Отчёт и разбор ошибок](REPORT.md) · [Результаты 30 сценариев](evidence/final/summary.md) · [Сценарии и проверки](evals/cases.json) · [Журнал вызовов](evidence/final/traces.jsonl)
 
 ## Установка и тесты
